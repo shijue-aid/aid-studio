@@ -28,6 +28,12 @@ Seedream 5.0 Pro layer decomposition uses the [official synchronous image genera
 
 Kling video creation uses the configured provider endpoint and the official video body. HTTP submission failures use the shared receipt classifier. Explicit client rejections can close the task and release its hold. Timeouts, conflicts and server errors retain the uncertain state. The gateway request identifier is logged without the request body.
 
+### MiniMax H3 text-to-image
+
+For a manual image binding, set the upstream model to `MiniMax-H3-Image` or `MiniMax-H3-Image-Highspeed` and the submit path to `/v1/images/generations`. Use the base URL for the credential region. A text prompt and the default `1024x1024` size work with either model.
+
+H3 waits up to ten minutes and charges for successful images even after a client disconnects. The image client allows at least 600 seconds, respects longer configured timeouts, and sends one POST. A partial success keeps the returned images. A response with a matching error for every requested image and zero usage confirms failure. An ambiguous server error still requires reconciliation. [Global API](https://platform.minimax.io/docs/api-reference/image-generation-h3-generations) · [China API](https://platform.minimax.cn/docs/api-reference/image-generation-h3-generations)
+
 ## Entry points
 
 `MediaGenerationServiceImpl` owns the flow: quote and capability checks → insert `aid_media_task` → freeze billing → submit upstream → dispatch poll or sync completion. The UI does not poll the vendor.

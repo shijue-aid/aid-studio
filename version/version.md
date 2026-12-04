@@ -1,3 +1,7 @@
+## 未发布
+
+- Manual MiniMax H3 image bindings now allow at least ten minutes for generation and recognize explicit zero-output failures.
+
 ## v3.0.3
 
 - 新装或升级遇到镜像限流时，会跳过早于安装器要求的版本清单。所有来源都过旧时会停止并提示。

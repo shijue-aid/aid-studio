@@ -47,6 +47,7 @@
 
 | 模型 | 输入与输出 | 已核验硬边界及组合规则 | 结论 |
 |---|---|---|---|
+| `MiniMax-H3-Image`, `MiniMax-H3-Image-Highspeed` | Text to image | Synchronous generation, 1–10 outputs, minimum 600-second client timeout, per-image results | Partially expressed through manually configured image bindings. [Global API](https://platform.minimax.io/docs/api-reference/image-generation-h3-generations) · [China API](https://platform.minimax.cn/docs/api-reference/image-generation-h3-generations) |
 | `wan2.7-image` | 文本或 0–9 张参考图，图片输出 | 1K/2K；自定义尺寸总像素在 768²–2048²、宽高比 1:8–8:1；顺序输出 `n=1..12`，且顺序输出与思考模式、调色板互斥 | 部分表达：现有预置可用；总像素、互斥和 `n` 尚需结构化规则 |
 | `wan2.7-image-pro` | 文本或 0–9 张参考图，图片输出 | 1K/2K/4K；自定义尺寸总像素在 768²–4096²、宽高比 1:8–8:1；4K 只允许纯文生图；顺序输出与思考模式、调色板互斥 | 部分表达：4K 场景限制、总像素与互斥规则尚需迁移 |
 | `wan2.6-image` | 1–4 张图片编辑后输出图片 | 提示词最多 2000 字符；JPEG/JPG/PNG/BMP/WEBP，单图不超过 10MB，边长 240–8000，支持 Base64 | SQL 050 补齐缺失字段 |
