@@ -5,6 +5,7 @@ import com.aid.common.aid.image.ManagedImageIO;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.IntNode;
 import com.aid.common.constant.HttpConstants;
 import com.aid.common.exception.ServiceException;
 import com.aid.common.utils.ProviderEndpointUtils;
@@ -19,6 +20,8 @@ import com.aid.media.provider.ModelCodeResolver;
 import com.aid.media.provider.ReferenceImageLimiter;
 import com.aid.media.provider.ReferencePromptSanitizer;
 import com.aid.media.provider.SubmitTimeoutResolver;
+import com.aid.media.provider.ProviderResponseHelper;
+import com.aid.media.provider.ProviderSubmissionFailures;
 import com.aid.media.provider.ProviderSubmitResult;
 import com.aid.media.provider.ProviderTaskResult;
 import org.apache.commons.lang3.StringUtils;
@@ -59,6 +62,7 @@ public class OpenAiImageProviderClient implements ImageProviderClient {
     private static final String OPERATION_PLACEHOLDER = "{operation}";
     private static final String OPERATION_GENERATIONS = "generations";
     private static final String OPERATION_EDITS = "edits";
+    private static final int H3_MIN_TIMEOUT_MS = 600_000;
     private static final int MAX_MULTIPART_BYTES = 110 * 1024 * 1024;
 
     @Override
@@ -107,6 +111,8 @@ public class OpenAiImageProviderClient implements ImageProviderClient {
         // 数量已通过能力校验，这里只负责规范化占位编号，不丢弃素材。
         ReferencePromptSanitizer.sanitizeInPlace(request, images.size());
         boolean edit = !images.isEmpty();
+        boolean h3Generation = !edit
+                && ("MiniMax-H3-Image".equals(model) || "MiniMax-H3-Image-Highspeed".equals(model));
 
         Map<String, Object> body = buildRequestBody(model, request, images, edit, modelConfig);
         body = com.aid.model.definition.ModelConfiguredRequestBody.apply(modelConfig, body, request);
@@ -134,12 +140,21 @@ public class OpenAiImageProviderClient implements ImageProviderClient {
         try {
             // 单次 HTTP 超时按模型 capability_json.submitTimeoutSeconds 取值，缺省回退官方 300s 常量。
             int timeoutMs = SubmitTimeoutResolver.resolveMs(modelConfig, OpenAiImageConstants.IMAGE_TIMEOUT_MS);
+            if (h3Generation) {
+                timeoutMs = Math.max(timeoutMs, H3_MIN_TIMEOUT_MS);
+            }
             HttpReply response = edit && useMultipartEdits(modelConfig, model)
                     ? doMultipart(url, apiKey, modelConfig.getAuthHeader(), modelConfig.getAuthPrefix(),
                             body, images, request, timeoutMs)
                     : doPost(url, apiKey, modelConfig.getAuthHeader(), modelConfig.getAuthPrefix(), json, timeoutMs);
-            if (response.status() < 200 || response.status() >= 300)
-                return com.aid.media.provider.ProviderSubmissionFailures.httpResponse(response.status(), response.body(), model);
+            if (response.status() < 200 || response.status() >= 300) {
+                var failure = ProviderSubmissionFailures.httpResponse(response.status(), response.body(), model);
+                if (h3Generation && failure.getProviderTaskId() == null
+                        && allH3ImagesFailed(response, body.get(OpenAiImageConstants.JSON_N))) {
+                    failure.setConfirmedFailureCode("PROVIDER_REPORTED_FAILURE");
+                }
+                return failure;
+            }
             respBody = response.body();
         } catch (MultipartPreparationException e) {
             return com.aid.media.provider.ProviderSubmissionFailures.localPreparationFailure(e.getCause());
@@ -151,7 +166,7 @@ public class OpenAiImageProviderClient implements ImageProviderClient {
         try {
             // 按请求的 output_format 推导 OSS 落库后缀/MIME（缺省 png），保证文件后缀与实际编码一致
             String outputFormat = getStringOption(request == null ? null : request.getOptions(), "output_format");
-            return parseImageResponse(respBody, model, outputFormat, request);
+            return parseImageResponse(respBody, model, outputFormat, request, h3Generation);
         } catch (Exception e) {
             log.error("OpenAI 图片响应解析失败, model={}", model, e);
             return ProviderSubmitResult.builder()
@@ -466,7 +481,7 @@ public class OpenAiImageProviderClient implements ImageProviderClient {
      * b64_json 优先（解码落 OSS）；GPT image 恒回 b64，url 仅作网关变体兜底。
      */
     private ProviderSubmitResult parseImageResponse(String respBody, String model, String outputFormat,
-                                                    MediaImageGenerateRequest request) throws Exception {
+                                                    MediaImageGenerateRequest request, boolean h3Generation) throws Exception {
         if (StringUtils.isBlank(respBody)) {
             log.error("OpenAI 图片响应为空, model={}", model);
             return ProviderSubmitResult.builder().rawResponse(OpenAiImageConstants.ERROR_NO_IMAGE).build();
@@ -495,6 +510,10 @@ public class OpenAiImageProviderClient implements ImageProviderClient {
         boolean requiresPostProcess = ImageEditAssetSupport.isInpainting(request)
                 || ImageEditAssetSupport.isOutpainting(request);
         String persistedFormat = requiresPostProcess ? OpenAiImageConstants.OUTPUT_FORMAT_PNG : outputFormat;
+        if (h3Generation) {
+            persistedFormat = root.path("output_format").asText(
+                    StringUtils.defaultIfBlank(outputFormat, OpenAiImageConstants.OUTPUT_FORMAT_JPEG));
+        }
         for (JsonNode item : data) {
             String b64 = item.path(OpenAiImageConstants.JSON_B64).asText(null);
             if (StringUtils.isNotBlank(b64)) {
@@ -608,6 +627,29 @@ public class OpenAiImageProviderClient implements ImageProviderClient {
             return null;
         }
     }
+
+    // A zero-usage envelope is terminal only when every requested image has an explicit error.
+    private static boolean allH3ImagesFailed(HttpReply response, Object requestedCount) {
+        if (response.status() != 402 && response.status() != 422 && response.status() != 500) return false;
+        JsonNode root = ProviderResponseHelper.readTree(response.body());
+        if (root == null || !"error".equals(root.path("type").asText())
+                || !Integer.toString(response.status()).equals(root.path("error").path("http_code").asText())
+                || root.hasNonNull("id") || root.hasNonNull("output") || root.hasNonNull("result")) {
+            return false;
+        }
+        JsonNode data = root.path("data");
+        JsonNode usage = root.path("usage");
+        if (!data.isArray() || data.isEmpty() || !Integer.valueOf(data.size()).equals(requestedCount)
+                || !usage.path("generated_images").equals(IntNode.valueOf(0))
+                || !usage.path("total_tokens").equals(IntNode.valueOf(0))) {
+            return false;
+        }
+        for (JsonNode item : data) {
+            if (item.size() != 1 || !item.path("error").path("code").isTextual()) return false;
+        }
+        return true;
+    }
+
     private record HttpReply(int status, String body) { }
 
     private HttpReply doPost(String url, String apiKey, String authHeader, String authPrefix, String json, int timeoutMs)
