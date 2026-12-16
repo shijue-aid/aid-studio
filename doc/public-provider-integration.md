@@ -12,6 +12,8 @@ Do not include internal gateways, proxy addresses, real API keys, private prompt
 
 Do not invent capabilities that are missing from the official docs. Evidence status is defined in [official model capability evidence](../deliverables/official-model-capability-evidence.md).
 
+The optional MiniMax M4 preset uses the China MiniMax provider and Chat Completions for streaming and non-streaming text. Configure the provider key and verify the connection before enabling the model. It defaults to maximum reasoning and accepts `low`, `medium`, `high`, `xhigh` and `max`. Existing installations can apply [the repeatable M4 migration](../sql/minimax-m4.sql). The preset leaves tools and media inputs disabled.
+
 ## Prefer an existing client
 
 | Official protocol | Reuse |
