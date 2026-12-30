@@ -16,6 +16,8 @@
 
 官方目录里没有的能力，不要靠猜测补上。核验口径见 [公开模型官方能力核验台账](../deliverables/official-model-capability-evidence.md)。
 
+MiniMax M4 预设通过中国区原厂 Chat Completions 接口提供流式与非流式文本生成。配置原厂密钥并验证连接后可启用模型。默认思考档位为 `max`，可选 `low`、`medium`、`high`、`xhigh`、`max`。已有站点可执行[可重复运行的 M4 升级脚本](../sql/minimax-m4.sql)。预设关闭工具和媒体输入。
+
 ## 先判断要不要写新 Client
 
 多数公开模型不需要新类：
